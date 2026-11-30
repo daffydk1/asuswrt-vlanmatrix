@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.4.1
+- **Fix:** tagged VLANs could stay "Off" on a port (e.g. SFP+) after the firmware switched vconfig's naming, so the VLAN
+  interfaces were created as `vlan20` instead of `eth9.20`. VLAN Matrix now renames such interfaces to `ethX.VID`, and
+  always creates new ones with the `ethX.VID` name (the firmware's naming setting is put back afterwards).
+
 ## 5.4.0
 - **AiMesh wired backhaul protection.** If an AiMesh node is seen behind a LAN port, that port is locked at the ASUS
   default (Main untagged, all VLANs tagged) – like the WAN port it is never changed and shown as "AiMesh" in the GUI.

@@ -15,7 +15,7 @@
 # <cfg> format:  "eth3:main=U,20=T,30=O;eth5:main=O,60=U"   (U=untagged, T=tagged, O=off)
 # Ports not in the setup are never touched (ASUS decides).
 
-VERSION=5.4.0
+VERSION=5.4.1
 PATH=/sbin:/bin:/usr/sbin:/usr/bin; export PATH
 ROOT=/jffs/addons/vlanmatrix
 CONF=$ROOT/ports.conf
@@ -27,6 +27,7 @@ API=/www/user/vlanmatrix
 LOG=$ROOT/vlanmatrix.log
 LOCK=/tmp/vlanmatrix.lock
 TEST_SECONDS=300
+VLANCFG=${VM_VLANCFG:-/proc/net/vlan/config}
 BH=$ROOT/backhaul           # locked ports: "ethX <node-mac>|manual" (AiMesh wired backhaul)
 umask 022
 
@@ -80,7 +81,7 @@ exists(){ [ -e "/sys/class/net/$1" ]; }
 discover(){
   mkdir -p "$STATE"
   : > "$STATE/vidmap.new"
-  awk -F'|' 'NR>2{gsub(/ /,"");print $1, $2, $3}' /proc/net/vlan/config 2>/dev/null |
+  awk -F'|' 'NR>2{gsub(/ /,"");print $1, $2, $3}' "$VLANCFG" 2>/dev/null |
   while read dev vid parent; do
     case "$parent" in eth*) ;; *) continue;; esac
     br=$(master "$dev")
@@ -167,7 +168,21 @@ setmaster(){ # iface bridge|- : move an interface into a bridge (or out of all)
 }
 ensure_sub(){ # port vid  (VLAN interfaces are NEVER deleted: Broadcom kernels cannot re-create the name)
   exists "$1.$2" && return 0
+  # The interface may already exist under another name, e.g. "vlan20" when the firmware switched vconfig's
+  # name type. It cannot be deleted and re-created, so rename it to the name everything expects (eth9.20).
+  old=$(awk -F'|' -v p="$1" -v v="$2" 'NR>2{gsub(/ /,""); if($3==p && $2==v){print $1; exit}}' "$VLANCFG" 2>/dev/null)
+  if [ -n "$old" ] && [ "$old" != "$1.$2" ]; then
+    ip link set "$old" down 2>/dev/null
+    if e1=$(ip link set "$old" name "$1.$2" 2>&1); then ip link set "$1.$2" up 2>/dev/null; log "  renamed $old to $1.$2"; return 0; fi
+    ip link set "$old" up 2>/dev/null
+    logonce "could not rename $old to $1.$2: $e1"; return 1
+  fi
+  # Create it with the ethX.VID name whatever name type the firmware uses right now, then put the type back.
+  nt=$(sed -n 's/^Name-Type: *VLAN_NAME_TYPE_//p' "$VLANCFG" 2>/dev/null)
+  [ "$nt" = RAW_PLUS_VID_NO_PAD ] || vconfig set_name_type DEV_PLUS_VID_NO_PAD >/dev/null 2>&1
   e1=$(vconfig add "$1" "$2" 2>&1) || e2=$(ip link add link "$1" name "$1.$2" type vlan id "$2" 2>&1)
+  case "$nt" in RAW_PLUS_VID) vconfig set_name_type DEV_PLUS_VID;; PLUS_VID_NO_PAD) vconfig set_name_type VLAN_PLUS_VID_NO_PAD;;
+    PLUS_VID) vconfig set_name_type VLAN_PLUS_VID;; esac >/dev/null 2>&1
   exists "$1.$2" || { logonce "could not create $1.$2: $e1 $e2"; return 1; }
   log "  created $1.$2"
 }
